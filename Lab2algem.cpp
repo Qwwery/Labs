@@ -6,6 +6,9 @@
 #include <cstdint>
 #include <vector>
 
+inline __int128_t abs128(__int128_t x) { 
+    return x < 0 ? -x : x; 
+}
 
 using namespace std;
 
@@ -47,6 +50,7 @@ struct Fenwick {
     int query(int l, int r) { return l > r ? 0 : sum(r) - (l ? sum(l - 1) : 0); }
 };
 
+// fix
 long long laplace(const vector<vector<long long>>& A, int N,
                     int n, uint32_t maskR, uint32_t maskC)
 { 
@@ -85,9 +89,10 @@ long long laplace(const vector<vector<long long>>& A, int N,
     if (N == n) steps.reserve(n);
 
     int v_fixed = 0;
-    if (expand_by_row)
+    if (expand_by_row) {
         for (int i = 0; i < fixed_idx; ++i)
             if (!(maskR & (1u << i))) v_fixed++;
+    }
     else 
         for (int j = 0; j < fixed_idx; ++j)
             if (!(maskC & (1u << j))) v_fixed++;
@@ -100,9 +105,12 @@ long long laplace(const vector<vector<long long>>& A, int N,
         int c = expand_by_row ? k : fixed_idx;
         uint32_t iter_mask = expand_by_row ? maskC : maskR;
 
-        if (A[r][c] == 0 || (iter_mask & (1u << k))) continue;
-        
+        if (iter_mask & (1u << k)) continue;
         int sign = ((v_fixed + v_moving) % 2 == 0) ? 1 : -1; 
+        ++v_moving;
+        if (A[r][c] == 0) continue;
+
+        
         
         long long minor_det = laplace(A, N, n - 1, maskR | (1u << r), maskC | (1u << c));
         long long term = sign * A[r][c] * minor_det;
@@ -111,8 +119,6 @@ long long laplace(const vector<vector<long long>>& A, int N,
         if (N == n) steps.push_back(term);
 
         if (N == n) { cout << (sign * A[r][c]) << "\n"; print(A, N, maskR | (1u << r), maskC | (1u << c)); cout << "= " << sign * A[r][c] << "*" << (minor_det >= 0 ? "" : "(") << minor_det << (minor_det >= 0 ? "" : ")") << " = " << term << "\n"; }
-        
-        v_moving++;
     }
     
     if (N == n) {
@@ -132,10 +138,10 @@ long long laplace(const vector<vector<long long>>& A, int N,
 
 bool isFirst = true;
 vector<long long> res;
-void leibniz(vector<int>& p, uint32_t& mask, int n, int inv, 
+void leibniz(vector<int>& p, vector<int>& freePos, int k, int n, int inv, 
     Fenwick& fw, long long& det, const vector<vector<long long>>& A)
 {
-    if (p.size() == n)
+    if (k == n)
     {
         long long prod = 1;
         if (!isFirst) cout << (inv % 2 == 0 ? " + " : " - ");
@@ -146,20 +152,20 @@ void leibniz(vector<int>& p, uint32_t& mask, int n, int inv,
         return;
         
     }
-    for (int i = 0; i < n; ++i)
-        if (!(mask & (1 << i)))
-        {
-            int curInv = fw.query(i + 1, n - 1);
-            mask |= (1 << i);
-            fw.add(i, 1);
-            p.push_back(i);
+    for (int i = k; i < n; ++i) {
+        int v = freePos[i];
+        int curInv = fw.query(v + 1, n - 1);
+        
+        swap(freePos[k], freePos[i]);
+        p[k] = v;
+        fw.add(v, 1);
 
-            leibniz(p, mask, n, inv + curInv, fw, det, A);
+        leibniz(p, freePos, k + 1, n, inv + curInv, fw, det, A);
 
-            p.pop_back();
-            fw.add(i, -1);
-            mask ^= (1 << i);
-        }
+        p[k] = -1;
+        fw.add(v, -1);
+        swap(freePos[k], freePos[i]);
+    }
 }
 
 void print128(__int128_t x) {
@@ -181,6 +187,13 @@ void print128(__int128_t x) {
         cout << low;
 }
 
+void printMatrix128(const vector<vector<__int128_t>>& A, int n)
+{
+    for (int i = 0; i < n; ++i) {
+        for (int j = 0; j < n; ++j) { print128(A[i][j]); cout << ' '; }
+        cout << '\n';
+    }
+}
 
 __int128_t gcd(__int128_t a, __int128_t b)
 {
@@ -192,45 +205,56 @@ __int128_t lcm(__int128_t a, __int128_t b){
     return a / gcd(a, b) * b;
 }
 
-
 __int128_t gauss(vector<vector<__int128_t>>& A, int n)
 {
-    __int128_t det_sign = 1;
-    __int128_t det_dactor = 1;
-    
+    __int128_t sign = 1, prev = 1;
+    auto num = [](__int128_t v){ if (v < 0) cout << '('; print128(v); if (v < 0) cout << ')'; };
     for (int k = 0; k < n; ++k)
     {
-        int best_i = k;
-        __int128_t best_g = A[k][k];
-        for (int i = k + 1; i < n; ++i)
-        {
-            __int128_t g = gcd(abs(A[k][k]), abs(A[i][k]));
-            if (g > best_g) { best_g = A[i][k], best_i = i; }
+        int p = k;
+        while (p < n && A[p][k] == 0) ++p;
+        if (p == n) {
+            printMatrix128(A, n);
+            cout << "Определитель матрицы по методу Гаусса: 0 (нулевой столбец)\n";
+            return 0;
         }
-
-        if (best_i != k)
-        {
-            swap(A[best_i], A[k]);
-            det_sign
+        if (p != k) {
+            swap(A[p], A[k]); sign = -sign;
+            cout << "Обмен строк " << k+1 << " и " << p+1 << " (знак меняется)\n";
         }
-
-        if (A[k][k] == 0) return 0;
-
-        for (int i = k + 1; i < n; ++i)
-        {
-            if (A[i][k] == 0;)
+        if (k + 1 < n) {
+            for (int i = k + 1; i < n; ++i) {
+                __int128_t aik = A[i][k];
+                cout << "(" << i+1 << ")*"; num(A[k][k]);
+                cout << " - "; num(aik); cout << "*(" << k+1 << ")";
+                if (prev != 1) { cout << ", / "; num(prev); }
+                cout << '\n';
+                // даже при aik==0 строка масштабируется на pivot/prev — пропускать нельзя!
+                for (int j = k + 1; j < n; ++j)
+                    A[i][j] = (A[i][j] * A[k][k] - A[k][j] * aik) / prev;
+                A[i][k] = 0;
+            }
+            printMatrix128(A, n);
         }
+        prev = A[k][k];
     }
+    __int128_t det = sign * A[n-1][n-1];
+    cout << "Определитель матрицы по методу Гаусса: ";
+    if (sign < 0) { cout << "-("; print128(A[n-1][n-1]); cout << ")"; }
+    else print128(A[n-1][n-1]);
+    cout << " = "; print128(det); cout << '\n';
+    return det;
 }
 
 int main(int argc, char* argv[]) {
     // ios_base::sync_with_stdio(0);
     // cin.tie(0);
     // cout.tie(0);
+
     setlocale(LC_ALL, "ru_RU.UTF-8");
-#ifdef _DEBUG
-    freopen("res.txt", "r", stdout);
-#endif
+// #ifdef _DEBUG
+//     freopen("res.txt", "r", stdout);
+// #endif
     string filename = argv[1];
     vector<vector<long long>> A = read(filename);
     int n = A.size();
@@ -243,21 +267,27 @@ int main(int argc, char* argv[]) {
     long long resLaplace = laplace(A, n, n, maskR, maskC);
 
     cout << "\n=======\nЛейбниц\n=======\n\n";
-    long long det = 0;
-    vector<int> p;
-    Fenwick fw(n);
-    uint32_t mask{};
     print(A, n);
     cout << "Определитель матрицы по комбинаторной формуле:\n";
-    leibniz(p, mask, n, 0, fw, det, A);
+    vector<int> p(n, -1);
+    vector<int> free(n);
+    for (int i = 0; i < n; ++i) free[i] = i;
+    Fenwick fw(n);
+    long long det = 0;
+    leibniz(p, free, 0, n, 0, fw, det, A);
     cout << " = ";
     for (int i = 0; i < res.size(); ++i) cout << (res[i] >= 0 ? (i == 0 ? "" : " + ") : " - ") << abs(res[i]);
     cout << " = " << det << endl;
 
     cout << "\n====\nГаус\n====\n\n";
-    __int128_t a = 0;
-    print128(a + 1);
-    cout << endl;
+    vector<vector<__int128_t>> AC(n, vector<__int128_t>(n));
+    for (int i = 0; i < n; ++i)
+        for (int j = 0; j < n; ++j)
+            AC[i][j] = A[i][j];
+
+    __int128_t resGauss = gauss(AC, n);
+    cout << endl << endl;
 }
 
 // add in launch.json arg "input.txt" or use console run witch args
+// use console command "chcp 65001" to set config codepage to utf-8
